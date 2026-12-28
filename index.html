@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Galiotis — Расписание инструкторов</title>
+  <style>
+    :root {
+      --bg: #081726;
+      --panel: #0f2438;
+      --panel-2: #15314b;
+      --text: #eef6fc;
+      --muted: #9eb6c9;
+      --accent: #2aa3d6;
+      --ok: #27a875;
+      --danger: #d9534f;
+      --border: rgba(255, 255, 255, 0.12);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 16px;
+    }
+    .app { max-width: 960px; margin: 0 auto; }
+    .topbar {
+      display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;
+      background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px;
+      margin-bottom: 14px;
+    }
+    h1 { margin: 0; font-size: 18px; }
+    .sub { font-size: 12px; color: var(--muted); }
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    select, input, textarea, button {
+      font: inherit; border-radius: 10px; border: 1px solid var(--border);
+      background: var(--panel-2); color: var(--text); padding: 9px 12px;
+    }
+    button { cursor: pointer; background: var(--accent); border: none; color: #04131d; font-weight: 600; }
+    button.secondary { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); }
+    button.danger { background: var(--danger); color: #fff; }
+    button.ok { background: var(--ok); color: #041a11; }
+    .badge-done {
+      display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 999px;
+      background: rgba(39, 168, 117, 0.22); color: #7ce6b8; margin-left: 6px;
+    }
+    .status-bar { font-size: 12px; color: var(--muted); margin-bottom: 12px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+    .day-group { margin-bottom: 16px; }
+    .day-title { font-size: 13px; color: var(--muted); margin: 0 0 8px 2px; text-transform: uppercase; letter-spacing: 0.04em; }
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+      padding: 12px 14px; margin-bottom: 8px; display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; align-items: flex-start;
+    }
+    .card.done { opacity: 0.75; border-color: rgba(39, 168, 117, 0.45); }
+    .meta { font-size: 12px; color: var(--muted); margin-top: 4px; }
+    .client-list { margin: 6px 0 0; padding-left: 18px; font-size: 13px; color: var(--text); }
+    .client-list li { margin-bottom: 2px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.65); display: none; align-items: center; justify-content: center; padding: 14px; z-index: 50;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: 100%; max-width: 520px; max-height: 92vh; overflow: auto;
+      background: var(--panel); border: 1px solid var(--border); border-radius: 16px; padding: 18px;
+      display: grid; gap: 10px;
+    }
+    .modal label { font-size: 12px; color: var(--muted); display: grid; gap: 4px; }
+    .clients-box { display: grid; gap: 8px; }
+    .client-row {
+      display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; align-items: center;
+    }
+    .client-row button.remove-client { padding: 9px 10px; }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+    .empty { background: var(--panel); border: 1px dashed var(--border); border-radius: 12px; padding: 24px; text-align: center; color: var(--muted); }
+    .hidden { display: none; }
+    @media (max-width: 520px) {
+      .client-row { grid-template-columns: 1fr auto; }
+      .client-row .c-phone { grid-column: 1 / -1; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="topbar">
+      <div>
+        <h1>Galiotis — Расписание</h1>
+        <div class="sub" id="authStatus">Подключение к Firebase...</div>
+      </div>
+      <div class="controls">
+        <select id="roleSelect" title="Роль">
+          <option value="instructor">Инструктор</option>
+          <option value="admin">Администратор</option>
+        </select>
+        <select id="instructorFilter" title="Инструктор"></select>
+        <input type="month" id="monthInput" title="Месяц" />
+        <button id="addBtn">+ Добавить запись</button>
+      </div>
+    </div>
+
+    <div class="status-bar">
+      <span id="syncInfo">Синхронизация: ожидание</span>
+      <span id="countInfo">Записей: 0</span>
+    </div>
+
+    <div id="listContainer"></div>
+  </div>
+
+  <div class="modal-backdrop" id="modalBackdrop">
+    <form class="modal" id="bookingForm">
+      <h2 id="modalTitle" style="margin:0;font-size:17px;">Новая запись</h2>
+      <input type="hidden" id="bookingId" />
+      <label>Инструктор
+        <select id="fInstructor" required></select>
+      </label>
+      <label>Дата
+        <input type="date" id="fDate" required />
+      </label>
+      <label>Услуга / курс
+        <select id="fServiceSelect" required></select>
+        <input type="text" id="fServiceCustom" class="hidden" placeholder="Введите свою услугу" />
+      </label>
+      <div class="clients-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <span class="sub">Клиенты (имя и телефон каждого)</span>
+          <button type="button" class="secondary" id="addClientBtn">+ Добавить клиента</button>
+        </div>
+        <div id="clientsContainer" class="clients-box"></div>
+      </div>
+      <label>Заметки
+        <textarea id="fNotes" rows="2" placeholder="Снаряжение, размер костюма, детали"></textarea>
+      </label>
+      <div class="modal-actions">
+        <button type="button" class="secondary" id="cancelBtn">Отмена</button>
+        <button type="submit">Сохранить</button>
+      </div>
+    </form>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import {
+      getFirestore, collection, addDoc, updateDoc, deleteDoc, doc, onSnapshot, query, orderBy
+    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    const ADMIN_PIN = "2026";
+
+    const INSTRUCTORS = [
+      "Шапошников А.",
+      "Цимахович Д.",
+      "Мулько К.",
+      "Буреев А.",
+      "Яковлев А.",
+      "Шумков В."
+    ];
+
+    const SERVICES = [
+      "Базовый курс",
+      "Курс снорклинга",
+      "Курс сухого костюма",
+      "Подлёдный дайвинг",
+      "Подводная охота",
+      "Бассейн / освежение навыков",
+      "Интродайв / пробное погружение",
+      "Выездное погружение"
+    ];
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyD5G0W8l-21jaM_BAdgAAjs6Jyy7-S0CD0",
+      authDomain: "galiotis-schedule.firebaseapp.com",
+      projectId: "galiotis-schedule",
+      storageBucket: "galiotis-schedule.firebasestorage.app",
+      messagingSenderId: "461537874353",
+      appId: "1:461537874353:web:e73438668c244797eaad90",
+      measurementId: "G-86TRJH4WDF"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+    const colRef = collection(db, "bookings");
+
+    const roleSelect = document.getElementById("roleSelect");
+    const instructorFilter = document.getElementById("instructorFilter");
+    const fInstructor = document.getElementById("fInstructor");
+    const fDate = document.getElementById("fDate");
+    const fServiceSelect = document.getElementById("fServiceSelect");
+    const fServiceCustom = document.getElementById("fServiceCustom");
+    const clientsContainer = document.getElementById("clientsContainer");
+    const monthInput = document.getElementById("monthInput");
+    const listContainer = document.getElementById("listContainer");
+    const authStatus = document.getElementById("authStatus");
+    const syncInfo = document.getElementById("syncInfo");
+    const countInfo = document.getElementById("countInfo");
+    const modalBackdrop = document.getElementById("modalBackdrop");
+    const bookingForm = document.getElementById("bookingForm");
+
+    let bookings = [];
+    let currentUser = null;
+    let isAdminUnlocked = false;
+
+    function getItemDate(item) {
+      if (item.date) return String(item.date).slice(0, 10);
+      if (item.datetime) return String(item.datetime).slice(0, 10);
+      return "";
+    }
+
+    function formatRuDate(isoDate) {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate || "");
+      if (!m) return isoDate || "—";
+      return `${m[3]}.${m[2]}.${m[1]}`;
+    }
+
+    function getClientEntries(item) {
+      if (Array.isArray(item.clientEntries) && item.clientEntries.length) {
+        return item.clientEntries.map(e => ({
+          name: String(e?.name || "").trim(),
+          phone: String(e?.phone || "").trim()
+        })).filter(e => e.name || e.phone);
+      }
+      const names = Array.isArray(item.clients) ? item.clients : [];
+      if (names.length) {
+        return names.map((name, idx) => ({
+          name: String(name || "").trim(),
+          phone: idx === 0 ? String(item.phone || "").trim() : ""
+        }));
+      }
+      if (item.phone) return [{ name: "", phone: String(item.phone).trim() }];
+      return [{ name: "", phone: "" }];
+    }
+
+    function isAdmin() {
+      return roleSelect.value === "admin" && isAdminUnlocked;
+    }
+
+    function initSelectors() {
+      instructorFilter.innerHTML = `<option value="ALL">Все инструкторы</option>` +
+        INSTRUCTORS.map(n => `<option value="${n}">${n}</option>`).join("");
+      instructorFilter.value = INSTRUCTORS[0];
+
+      fInstructor.innerHTML = INSTRUCTORS.map(n => `<option value="${n}">${n}</option>`).join("");
+
+      fServiceSelect.innerHTML =
+        SERVICES.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("") +
+        `<option value="__OTHER__">Другое…</option>`;
+
+      const now = new Date();
+      const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+      monthInput.value = ym;
+    }
+
+    function toggleCustomServiceInput() {
+      const isOther = fServiceSelect.value === "__OTHER__";
+      fServiceCustom.classList.toggle("hidden", !isOther);
+      fServiceCustom.required = isOther;
+      if (!isOther) fServiceCustom.value = "";
+    }
+
+    function addClientRow(entry = { name: "", phone: "" }) {
+      const row = document.createElement("div");
+      row.className = "client-row";
+      row.innerHTML = `
+        <input type="text" class="c-name" placeholder="Имя клиента" value="${escapeHtml(entry.name || "")}" required />
+        <input type="tel" class="c-phone" placeholder="Телефон (+7 ...)" value="${escapeHtml(entry.phone || "")}" />
+        <button type="button" class="danger remove-client" title="Удалить клиента">✕</button>
+      `;
+      row.querySelector(".remove-client").addEventListener("click", () => {
+        if (clientsContainer.children.length > 1) {
+          row.remove();
+        } else {
+          row.querySelector(".c-name").value = "";
+          row.querySelector(".c-phone").value = "";
+        }
+      });
+      clientsContainer.appendChild(row);
+    }
+
+    function canManage(item) {
+      if (isAdmin()) return true;
+      return item.instructor === instructorFilter.value && !item.done;
+    }
+
+    function render() {
+      const adminMode = isAdmin();
+      const selectedInstructor = instructorFilter.value;
+      const selectedMonth = monthInput.value;
+
+      if (!adminMode && selectedInstructor === "ALL") {
+        instructorFilter.value = INSTRUCTORS[0];
+      }
+
+      const filtered = bookings.filter(b => {
+        const d = getItemDate(b);
+        const matchMonth = !selectedMonth || d.startsWith(selectedMonth);
+        if (!matchMonth) return false;
+
+        if (adminMode) {
+          return selectedInstructor === "ALL" || b.instructor === selectedInstructor;
+        }
+        if (b.done) return false;
+        return b.instructor === instructorFilter.value;
+      });
+
+      countInfo.textContent = `Записей: ${filtered.length}`;
+
+      if (!filtered.length) {
+        listContainer.innerHTML = `<div class="empty">Записей за выбранный период нет.</div>`;
+        return;
+      }
+
+      const groups = new Map();
+      for (const b of filtered) {
+        const day = getItemDate(b) || "Без даты";
+        if (!groups.has(day)) groups.set(day, []);
+        groups.get(day).push(b);
+      }
+
+      listContainer.innerHTML = Array.from(groups.entries()).map(([day, items]) => `
+        <div class="day-group">
+          <div class="day-title">${escapeHtml(day === "Без даты" ? day : formatRuDate(day))}</div>
+          ${items.map(item => {
+            const entries = getClientEntries(item);
+            return `
+              <div class="card ${item.done ? "done" : ""}">
+                <div>
+                  <strong>${escapeHtml(item.service || "Занятие")}</strong> — <span>${escapeHtml(item.instructor)}</span>
+                  ${item.done ? `<span class="badge-done">Отработано</span>` : ""}
+                  <div class="meta">Дата: ${escapeHtml(formatRuDate(getItemDate(item)))}</div>
+                  <ul class="client-list">
+                    ${entries.map(c => `
+                      <li>${escapeHtml(c.name || "Без имени")}${c.phone ? ` — <a href="tel:${escapeHtml(c.phone)}" style="color:#7cc8eb;text-decoration:none;">${escapeHtml(c.phone)}</a>` : ""}</li>
+                    `).join("")}
+                  </ul>
+                  ${item.notes ? `<div class="meta">Заметки: ${escapeHtml(item.notes)}</div>` : ""}
+                </div>
+                <div class="actions">
+                  ${adminMode ? `
+                    <button class="ok" type="button" data-action="done" data-id="${item.id}">${item.done ? "Снять отметку" : "Отработано"}</button>
+                  ` : ""}
+                  ${canManage(item) ? `
+                    <button class="secondary" type="button" data-action="edit" data-id="${item.id}">Изменить</button>
+                    <button class="danger" type="button" data-action="delete" data-id="${item.id}">Удалить</button>
+                  ` : ""}
+                </div>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      `).join("");
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, s => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[s]));
+    }
+
+    function openModal(item = null) {
+      document.getElementById("bookingId").value = item?.id || "";
+      document.getElementById("modalTitle").textContent = item ? "Редактировать запись" : "Новая запись";
+
+      if (!isAdmin()) {
+        fInstructor.value = instructorFilter.value;
+        fInstructor.disabled = true;
+      } else {
+        fInstructor.value = item?.instructor || INSTRUCTORS[0];
+        fInstructor.disabled = false;
+      }
+
+      const defaultDate = monthInput.value ? `${monthInput.value}-15` : new Date().toISOString().slice(0, 10);
+      fDate.value = item ? (getItemDate(item) || defaultDate) : defaultDate;
+
+      const currentService = item?.service || "";
+      if (!currentService) {
+        fServiceSelect.value = SERVICES[0];
+        fServiceCustom.value = "";
+      } else if (SERVICES.includes(currentService)) {
+        fServiceSelect.value = currentService;
+        fServiceCustom.value = "";
+      } else {
+        fServiceSelect.value = "__OTHER__";
+        fServiceCustom.value = currentService;
+      }
+      toggleCustomServiceInput();
+
+      clientsContainer.innerHTML = "";
+      const entries = item ? getClientEntries(item) : [{ name: "", phone: "" }];
+      entries.forEach(e => addClientRow(e));
+
+      document.getElementById("fNotes").value = item?.notes || "";
+      modalBackdrop.classList.add("open");
+    }
+
+    roleSelect.addEventListener("change", () => {
+      if (roleSelect.value === "admin") {
+        if (!isAdminUnlocked) {
+          const pin = prompt("Введите PIN-код администратора:");
+          if (pin === ADMIN_PIN) {
+            isAdminUnlocked = true;
+          } else {
+            alert("Неверный PIN-код");
+            roleSelect.value = "instructor";
+          }
+        }
+      } else {
+        isAdminUnlocked = false;
+      }
+      render();
+    });
+
+    fServiceSelect.addEventListener("change", toggleCustomServiceInput);
+    document.getElementById("addClientBtn").addEventListener("click", () => addClientRow({ name: "", phone: "" }));
+    document.getElementById("addBtn").addEventListener("click", () => openModal());
+    document.getElementById("cancelBtn").addEventListener("click", () => modalBackdrop.classList.remove("open"));
+    instructorFilter.addEventListener("change", render);
+    monthInput.addEventListener("change", render);
+
+    bookingForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const id = document.getElementById("bookingId").value;
+      const instructor = !isAdmin() ? instructorFilter.value : fInstructor.value;
+      const service = fServiceSelect.value === "__OTHER__"
+        ? fServiceCustom.value.trim()
+        : fServiceSelect.value;
+
+      const clientEntries = Array.from(clientsContainer.querySelectorAll(".client-row")).map(row => ({
+        name: row.querySelector(".c-name").value.trim(),
+        phone: row.querySelector(".c-phone").value.trim()
+      })).filter(c => c.name || c.phone);
+
+      const clients = clientEntries.map(c => c.name).filter(Boolean);
+
+      const payload = {
+        instructor,
+        date: fDate.value,
+        service,
+        clientEntries,
+        clients,
+        phone: clientEntries[0]?.phone || "",
+        notes: document.getElementById("fNotes").value.trim(),
+        updatedAt: Date.now()
+      };
+
+      try {
+        if (id) {
+          await updateDoc(doc(db, "bookings", id), payload);
+        } else {
+          await addDoc(colRef, { ...payload, done: false, createdBy: currentUser?.uid || "anon" });
+        }
+        modalBackdrop.classList.remove("open");
+      } catch (err) {
+        alert("Ошибка сохранения: " + err.message);
+      }
+    });
+
+    listContainer.addEventListener("click", async (e) => {
+      const btn = e.target.closest("button[data-action]");
+      if (!btn) return;
+      const { action, id } = btn.dataset;
+      const item = bookings.find(b => b.id === id);
+      if (!item) return;
+
+      try {
+        if (action === "done") {
+          if (!isAdmin()) return;
+          await updateDoc(doc(db, "bookings", id), { done: !item.done });
+        } else if (action === "edit" && canManage(item)) {
+          openModal(item);
+        } else if (action === "delete" && canManage(item) && confirm("Удалить запись?")) {
+          await deleteDoc(doc(db, "bookings", id));
+        }
+      } catch (err) {
+        alert("Ошибка операции: " + err.message);
+      }
+    });
+
+    initSelectors();
+
+    onAuthStateChanged(auth, (user) => {
+      currentUser = user;
+      authStatus.textContent = user ? `Сессия активна (${user.uid.slice(0, 6)}...)` : "Вход...";
+    });
+
+    signInAnonymously(auth).catch(err => {
+      authStatus.textContent = "Ошибка входа: " + err.message;
+    });
+
+    const q = query(colRef, orderBy("date", "asc"));
+    onSnapshot(q, (snap) => {
+      bookings = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      syncInfo.textContent = "Синхронизация: онлайн (Firestore)";
+      render();
+    }, (err) => {
+      syncInfo.textContent = "Ошибка Firestore: " + err.message;
+      render();
+    });
+  </script>
+</body>
+</html>
